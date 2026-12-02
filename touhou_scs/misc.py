@@ -459,7 +459,7 @@ def make_shot_despawn(name: str, damage: tuple[float, float, float, float, float
 
 ofuda_bullet_despawn = make_shot_despawn("ReimuA Regular", (-0.4, -0.5, -0.6, -0.7, -0.8), despawn2.caller)
 homing_bullet_despawn = make_shot_despawn("ReimuA Homing",  (-0.3, -0.35, -0.4, -0.5, -0.6), despawn2.caller)
-bomb_bullet_despawn = make_shot_despawn("ReimuA Bomb", (-1.0, -1.2,  -1.4, -1.6, -2.0), enum.EMPTY_BULLET)
+bomb_bullet_despawn = make_shot_despawn("ReimuA Bomb", (-3, -3.5, -4, -4.5, -5), enum.EMPTY_BULLET)
 needle_bullet_despawn = make_shot_despawn("ReimuA Needle", (-0.7*1.15, -0.8*1.15, -0.9/2*1.15, -1/2*1.15, -1.2/2*1.15), despawn2.caller)
 
 

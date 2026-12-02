@@ -23,26 +23,29 @@ ppt = obj_prop.Trigger
 
 class RandomFunctions:
     BITS = 10
-    _rand_bits: dict[int, int] = {} # bit count -> shared bank caller
-    _range_entries: dict[tuple[float, float, int], int] = {}
+    _rand_bits: dict[tuple[int, int], int] = {} # (bit count, draw slot) -> bank caller
+    _range_entries: dict[tuple[float, float, int, int], int] = {}
     _rng_storage: Component | None = None
     _rotate_entries: dict[tuple[float, float, int], int] = {}
     _rotation_converter: int | None = None
+    _move_entries: dict[tuple[int, int, int], int] = {}
+    _move_converters: dict[str, tuple[int, int]] = {} # axis -> (caller, bit count)
     _temp_timers = cycle(range(60, 80)) # scratch timer IDs
     
     def __init__(self, component: Component):
         self._component = component
 
     @classmethod
-    def _get_bit_bank(cls, bits: int) -> tuple[Component, int]:
+    def _get_bit_bank(cls, bits: int, *, draw_slot: int = 0) -> tuple[Component, int]:
         """Get shared storage and the bank caller, creating them as needed."""
         from touhou_scs.component import Component
 
         if cls._rng_storage is None:
             cls._rng_storage = Component("Random: Shared Triggers", 0).assert_spawn_order(False)
         storage = cls._rng_storage
-        if bits in cls._rand_bits:
-            return storage, cls._rand_bits[bits]
+        key = (bits, draw_slot)
+        if key in cls._rand_bits:
+            return storage, cls._rand_bits[key]
         
         caller = unknown_g()
         with storage.temp_context(groups=caller, include_caller=False):
@@ -54,20 +57,21 @@ class RandomFunctions:
                 storage.TriggerFromObj(bit, flip)
                 with storage.temp_context(groups=take, include_caller=False):
                     storage.TimerOp(0, item=enum.EMPTY1, mod=2 ** bit, sign=enum.Item.MathOp.ADD)
-        cls._rand_bits[bits] = caller
+        cls._rand_bits[key] = caller
         
         return storage, caller
 
     @classmethod
-    def _get_range_entry(cls, minimum: float, maximum: float, bits: int) -> tuple[Component, int]:
+    def _get_range_entry(cls, minimum: float, maximum: float, bits: int, *,
+        draw_slot: int = 0) -> tuple[Component, int]:
         # Larger raw samples exceed GD's timer assignment limit (9,999,999).
         if not 1 <= bits <= 23:
             raise ValueError("rand_timer: bits must be between 1 and 23")
         if not minimum < maximum:
             raise ValueError("rand_timer: minimum must be less than maximum")
 
-        storage, bank = cls._get_bit_bank(bits)
-        key = (minimum, maximum, bits)
+        storage, bank = cls._get_bit_bank(bits, draw_slot=draw_slot)
+        key = (minimum, maximum, bits, draw_slot)
         if key in cls._range_entries:
             return storage, cls._range_entries[key]
 
@@ -132,7 +136,7 @@ class RandomFunctions:
         cls._rotation_converter = converter
         return converter
 
-    def rotate(self, time: float, *, spread: float, offset: float = 0, 
+    def Rotate(self, time: float, *, spread: float, offset: float = 0, 
         center: int | None = None, timer: int = 0, bits: int = BITS):
         """Add a random angle in [offset - spread, offset + spread).
 
@@ -176,24 +180,95 @@ class RandomFunctions:
             converter = self._get_rotation_converter(storage)
             entry = unknown_g()
             with storage.temp_context(groups=entry, include_caller=False):
-                self._compare(storage, 0, "0 == 0", rng_entry)
-                self._compare(storage, 1, "0 == 0", converter)
+                storage.Spawn(0, rng_entry, False)
+                storage.Spawn(1, converter, False)
             self._rotate_entries[key] = entry
 
         self._component.Spawn(time, self._rotate_entries[key], False, 
             remap={enum.EMPTY1: timer, enum.EMPTY_TARGET_GROUP: target, enum.EMPTY2: center})
         return self._component
 
-    def moveBy(self, time: float, *, p1: tuple[int, int], p2: tuple[int, int], 
-        bits: int = BITS, timer: int = 0):
-        """
-        Move by a random offset within the rectangle p1 and p2, relative to the target.
-        
-        X and Y are sampled independently in 0.5-unit steps.
-        """
-        timer = timer or next(self._temp_timers)
-        # -rand move implementation- 
+    @classmethod
+    def _get_move_converter(cls, storage: Component, axis: str, width: int) -> int:
+        """Convert a nonnegative timer sample in half units into relative moves."""
+        converter, existing_bits = cls._move_converters.get(axis, (0, 0))
+        if not converter:
+            converter = unknown_g()
 
+        timer = enum.EMPTY1
+        required_bits = (width - 1).bit_length()
+        for bit in range(existing_bits, required_bits):
+            weight = 2 ** bit
+            take = unknown_g()
+            with storage.temp_context(groups=converter, include_caller=False):
+                # Higher weights run first, including any added for later, wider ranges.
+                cls._compare(storage, -bit, f"t{timer} >= {weight}", take)
+            with storage.temp_context(groups=take, target=enum.EMPTY_TARGET_GROUP, include_caller=False):
+                storage.TimerOp(0, item=timer, mod=weight, sign=enum.Item.MathOp.SUBTRACT)
+                dx, dy = 0, 0
+                if axis == "x":
+                    dx = weight / 2
+                else:
+                    dy = weight / 2
+                storage.MoveBy(1, dx=dx, dy=dy)
+
+        cls._move_converters[axis] = (converter, max(existing_bits, required_bits))
+        return converter
+
+    def MoveBy(self, time: float, *, p1: tuple[int, int], p2: tuple[int, int],
+        bits: int = BITS, timer: int = 0) -> Component:
+        """
+        Move by a random offset inside the rectangle defined by p1 and p2.
+
+        Corners are relative to the target and can be supplied in either order.
+        Each axis samples independently in 0.5-unit steps, excluding the upper
+        bound. Equal bounds fix that axis, but the corners must differ on at
+        least one axis.
+        """
+        from touhou_scs.component import enforce_solid_groups, validate_params
+
+        target = self._component.target
+        validate_params(targets=target, item_id=timer or None)
+
+        if not 1 <= bits <= 23:
+            raise ValueError("random.MoveBy: bits must be between 1 and 23")
+
+        x_min, x_max = sorted((p1[0], p2[0]))
+        y_min, y_max = sorted((p1[1], p2[1]))
+        x_width = 2 * (x_max - x_min)
+        y_width = 2 * (y_max - y_min)
+        if not (x_width or y_width):
+            raise ValueError("random.MoveBy: rectangle corners must differ on at least one axis")
+
+        enforce_solid_groups(target)
+        key = (x_width, y_width, bits)
+        if key not in self._move_entries:
+            storage, _ = self._get_bit_bank(bits)
+            entry = unknown_g()
+
+            if x_width:
+                _, roll_x = self._get_range_entry(0, x_width, bits)
+                convert_x = self._get_move_converter(storage, "x", x_width)
+                with storage.temp_context(groups=entry, include_caller=False):
+                    storage.Spawn(1, roll_x, False)
+                    storage.Spawn(2, convert_x, False)
+
+            if y_width:
+                # When X also rolls, Y needs a separate bank and runs after X consumes the timer
+                y_slot = 1 if x_width else 0
+                y_step = 3 if x_width else 1
+                _, roll_y = self._get_range_entry(0, y_width, bits, draw_slot=y_slot)
+                convert_y = self._get_move_converter(storage, "y", y_width)
+                with storage.temp_context(groups=entry, include_caller=False):
+                    storage.Spawn(y_step, roll_y, False)
+                    storage.Spawn(y_step + 1, convert_y, False)
+            self._move_entries[key] = entry
+
+        if x_min or y_min:
+            self._component.MoveBy(time, dx=x_min, dy=y_min)
+        timer = timer or next(self._temp_timers)
+        self._component.Spawn(time, self._move_entries[key], False,
+            remap={enum.EMPTY1: timer, enum.EMPTY_TARGET_GROUP: target})
         return self._component
 
 

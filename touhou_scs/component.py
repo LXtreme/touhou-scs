@@ -16,7 +16,7 @@ from gmdkit.models.prop.color import HSV
 from touhou_scs import enums as enum, lib, utils as util
 from touhou_scs.utils import unknown_g, warn
 from touhou_scs.types import GenericObj
-from touhou_scs.comp_extra import InstantPatterns, RandomPatterns, TimedPatterns
+from touhou_scs.comp_extra import InstantPatterns, RandomFunctions, TimedPatterns
 
 from gmdbuilder import ObjectType, from_object_string, new_obj, obj_id, obj_prop
 
@@ -152,7 +152,7 @@ class Component:
         self._pointer: Pointer | None = None
         self._instant: InstantPatterns | None = None
         self._timed: TimedPatterns | None = None
-        self._random: RandomPatterns | None = None
+        self._random: RandomFunctions | None = None
 
         lib.all_components.append(self)
 
@@ -172,8 +172,8 @@ class Component:
         return self._timed
 
     @property
-    def random(self) -> RandomPatterns:
-        if self._random is None: self._random = RandomPatterns(self)
+    def random(self) -> RandomFunctions:
+        if self._random is None: self._random = RandomFunctions(self)
         return self._random
 
     def get_triggers(self, trigger: dict[str, Any]) -> list[GenericObj]:

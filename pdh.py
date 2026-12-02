@@ -1,3 +1,5 @@
+from math import ceil
+
 from gmdbuilder import Level
 from touhou_scs.utils import init_level, unknown_g
 
@@ -5,7 +7,7 @@ if __name__ != "__main__":
     print("Don't import this! exiting.")
     exit()
 
-level = Level.from_file("touhou scs.gdlvl")
+level = Level.from_live_editor()
 # level.export_to_file("touhou scs.gdlvl")
 # level.export_to_live_editor()
 init_level(level)
@@ -59,7 +61,6 @@ pos_setup = (Component("Position Setup", unknown_g(), 11)
 # BULLET COMPONENTS
 # ===========================================================================
 
-# Test bullet for 1080 precision test
 test_bullet = (Component("TestBullet", unknown_g(), 5)
     .assert_spawn_order(True)
     .set_context(target=e.EMPTY_BULLET)
@@ -136,6 +137,12 @@ test_bullet2 = (Component("TestBullet", unknown_g(), 5)
 # TEST PATTERNS
 # ===========================================================================
 
+RED_START = 1.0
+PURPLE_START = RED_START + 3
+BLUE_START = PURPLE_START + 3
+FIXED_START = BLUE_START + 15
+FIRING_END = FIXED_START + 10
+
 BulletAlloc.start()
 
 test_enemy_g, _g2 = yinyang.next()
@@ -146,106 +153,67 @@ test_enemy = (Component("TestEnemy", unknown_g(), 5)
     .clear_context()
     .pointer.SetPointerCircle(0.4, location=test_enemy_g, follow=True)
 )
+
+# Each emitter can roll on the same tick as another, so give it two scratch timers.
+wave_timers = iter(range(60, 80, 2))
+
+def add_waves(time: float, bullet_comp: Component, bullet_pool: lib.BulletPool, *,
+    interval: float, num_bullets: int,
+    orbit_pivot: int | None = None, orbit_dx: float = 0):
+    """Fire until FIRING_END, rerolling the direction and optional orbit each wave."""
+    waves = ceil((FIRING_END - time) / interval)
+    pc = test_enemy.pointer.pc
+    orbit_timer = next(wave_timers)
+    with test_enemy.temp_context(target=pc.all):
+        if orbit_pivot is not None:
+            test_enemy.MoveBy(time - 8 * e.TICK, dx=orbit_dx, dy=0, t=0)
+        for wave in range(waves):
+            fire_time = time + wave * interval
+            # Give the orbit time to move the center before using it as a pivot.
+            if orbit_pivot is not None:
+                test_enemy.random.Rotate(fire_time - 6 * e.TICK,
+                    spread=180, center=orbit_pivot, timer=orbit_timer)
+            test_enemy.random.Rotate(fire_time - 2 * e.TICK,
+                spread=180, center=pc.center, timer=orbit_timer + 1)
+    test_enemy.timed.RadialWave(time, bullet_comp, bullet_pool,
+        waves=waves, interval=interval, numBullets=num_bullets,
+    )
+    test_enemy.pointer.CleanPointerCircle()
+
+
+add_waves(RED_START, test_bullet, lib.bullet3, interval=0.5, num_bullets=30,
+    orbit_pivot=test_enemy_g, orbit_dx=40)
+
+test_enemy.pointer.SetPointerCircle(PURPLE_START, location=middle_left, follow=True)
+add_waves(PURPLE_START + 0.5, test_bullet3, lib.bullet3, interval=1, num_bullets=14,
+    orbit_pivot=middle_left, orbit_dx=-60)
+
+test_enemy.pointer.SetPointerCircle(PURPLE_START - 0.5, location=middle_right, follow=True)
+add_waves(PURPLE_START, test_bullet3, lib.bullet3, interval=1, num_bullets=14,
+    orbit_pivot=middle_right, orbit_dx=-60)
+
+test_enemy.pointer.SetPointerCircle(BLUE_START - 0.5, location=side_left, follow=True)
+add_waves(BLUE_START, test_bullet4, lib.bullet3, interval=1.8, num_bullets=40,
+    orbit_pivot=side_left, orbit_dx=-20)
+
+test_enemy.pointer.SetPointerCircle(BLUE_START - 0.3, location=side_right, follow=True)
+add_waves(BLUE_START + 0.2, test_bullet4, lib.bullet3, interval=1.8, num_bullets=40,
+    orbit_pivot=side_right, orbit_dx=-20)
+
+# Phase 4 keeps the lanes fixed across all waves.
+fixed_interval = 0.25
 (test_enemy
+    .pointer.SetPointerCircle(FIXED_START - 1, location=test_enemy_g, follow=True)
     .set_context(target=test_enemy.pointer.pc.all)
-        .MoveBy(0.5, dx=40, dy=0, t=0)
-        .Rotate(0.55, angle=3060, t=20)
-        .Rotate(0.55, center=test_enemy_g, angle=3060, t=10, type=1, rate=1.5)
-        .Rotate(0.6, center=test_enemy_g, angle=-5600, t=10, type=2, rate=2.5)
-        .Rotate(1.6, center=test_enemy_g, angle=-5600, t=4, type=1, rate=2.5)
-        .Rotate(8.5, center=test_enemy_g, angle=1560, t=8, type=2, rate=2.5)
-        .Rotate(6.5, center=test_enemy_g, angle=3060, t=10, type=1, rate=2.5)
-        .Rotate(6.5, center=test_enemy_g, angle=-760, t=14, type=2, rate=2.5)
-        .Rotate(14.5, center=test_enemy_g, angle=3060, t=10, type=2, rate=2.5)
-        .Rotate(15.5, center=test_enemy_g, angle=-7600, t=14, type=1, rate=2.5)
-        .Rotate(16.5, center=test_enemy_g, angle=1560, t=4, type=2, rate=2.5)
+        .Rotate(FIXED_START - 0.5, center=test_enemy_g, angle=11.25, t=0)
     .clear_context()
-    .timed.RadialWave(1.0, test_bullet, lib.bullet3, waves=48, interval=0.5, numBullets=30)
-    .pointer.CleanPointerCircle()
-    
-    
-    
-    .pointer.SetPointerCircle(5, location=middle_left, follow=True)
-    .set_context(target=test_enemy.pointer.pc.all)
-        .MoveBy(5+0.5, dx=-60, dy=0, t=0)
-        .Rotate(5+0.55, angle=3060, t=20)
-        .Rotate(5+0.55, center=middle_left, angle=3060, t=10, type=1, rate=1.5)
-        .Rotate(5+0.6, center=middle_left, angle=-5600, t=10, type=2, rate=2.5)
-        .Rotate(5+1.6, center=middle_left, angle=-5600, t=4, type=1, rate=2.5)
-        .Rotate(5+8.5, center=middle_left, angle=1560, t=8, type=2, rate=2.5)
-        .Rotate(5+6.5, center=middle_left, angle=3060, t=10, type=1, rate=2.5)
-        .Rotate(5+6.5, center=middle_left, angle=-760, t=14, type=2, rate=2.5)
-        .Rotate(5+14.5, center=middle_left, angle=3060, t=10, type=2, rate=2.5)
-        .Rotate(5+15.5, center=middle_left, angle=-7600, t=14, type=1, rate=2.5)
-        .Rotate(5+16.5, center=middle_left, angle=1560, t=4, type=2, rate=2.5)
-    .clear_context()
-    .timed.RadialWave(5.5, test_bullet3, lib.bullet3, waves=20, interval=1, numBullets=14)
-    .pointer.CleanPointerCircle()
-    
-    .pointer.SetPointerCircle(4.5, location=middle_right, follow=True)
-    .set_context(target=test_enemy.pointer.pc.all)
-        .MoveBy(4.5+0.5, dx=-60, dy=0, t=0)
-        .Rotate(4.5+0.55, angle=3060, t=20)
-        .Rotate(4.5+0.55, center=middle_right, angle=3060, t=10, type=1, rate=1.5)
-        .Rotate(4.5+0.6, center=middle_right, angle=-5600, t=10, type=2, rate=2.5)
-        .Rotate(4.5+1.6, center=middle_right, angle=-5600, t=4, type=1, rate=2.5)
-        .Rotate(4.5+8.5, center=middle_right, angle=1560, t=8, type=2, rate=2.5)
-        .Rotate(4.5+6.5, center=middle_right, angle=3060, t=10, type=1, rate=2.5)
-        .Rotate(4.5+6.5, center=middle_right, angle=-760, t=14, type=2, rate=2.5)
-        .Rotate(4.5+14.5, center=middle_right, angle=3060, t=10, type=2, rate=2.5)
-        .Rotate(4.5+15.5, center=middle_right, angle=-7600, t=14, type=1, rate=2.5)
-        .Rotate(4.5+16.5, center=middle_right, angle=1560, t=4, type=2, rate=2.5)
-    .clear_context()
-    .timed.RadialWave(5, test_bullet3, lib.bullet3, waves=20, interval=1, numBullets=14)
-    .pointer.CleanPointerCircle()
-    
-    
-    
-    .pointer.SetPointerCircle(4, location=side_left, follow=True)
-    .set_context(target=test_enemy.pointer.pc.all)
-        .MoveBy(9+0.5, dx=-20, dy=0, t=0)
-        .Rotate(9+0.55, angle=3060, t=20)
-        .Rotate(9+0.55, center=side_left, angle=3060, t=10, type=1, rate=1.5)
-        .Rotate(9+0.6, center=side_left, angle=-5600, t=10, type=2, rate=2.5)
-        .Rotate(9+1.6, center=side_left, angle=-5600, t=4, type=1, rate=2.5)
-        .Rotate(9+8.5, center=side_left, angle=1560, t=8, type=2, rate=2.5)
-        .Rotate(9+6.5, center=side_left, angle=3060, t=10, type=1, rate=2.5)
-        .Rotate(9+6.5, center=side_left, angle=-760, t=14, type=2, rate=2.5)
-        .Rotate(9+14.5, center=side_left, angle=3060, t=10, type=2, rate=2.5)
-        .Rotate(9+15.5, center=side_left, angle=-7600, t=14, type=1, rate=2.5)
-        .Rotate(9+16.5, center=side_left, angle=1560, t=4, type=2, rate=2.5)
-    .clear_context()
-    .timed.RadialWave(9.5, test_bullet4, lib.bullet3, waves=10, interval=1.8, numBullets=40)
-    .pointer.CleanPointerCircle()
-    
-    .pointer.SetPointerCircle(3.5, location=side_right, follow=True)
-    .set_context(target=test_enemy.pointer.pc.all)
-        .MoveBy(9.2+0.5, dx=-20, dy=0, t=0)
-        .Rotate(9.2+0.55, angle=3060, t=20)
-        .Rotate(9.2+0.55, center=side_right, angle=3060, t=10, type=1, rate=1.5)
-        .Rotate(9.2+0.6, center=side_right, angle=-5600, t=10, type=2, rate=2.5)
-        .Rotate(9.2+1.6, center=side_right, angle=-5600, t=4, type=1, rate=2.5)
-        .Rotate(9.2+8.5, center=side_right, angle=1560, t=8, type=2, rate=2.5)
-        .Rotate(9.2+6.5, center=side_right, angle=3060, t=10, type=1, rate=2.5)
-        .Rotate(9.2+6.5, center=side_right, angle=-760, t=14, type=2, rate=2.5)
-        .Rotate(9.2+14.5, center=side_right, angle=3060, t=10, type=2, rate=2.5)
-        .Rotate(9.2+15.5, center=side_right, angle=-7600, t=14, type=1, rate=2.5)
-        .Rotate(9.2+16.5, center=side_right, angle=1560, t=4, type=2, rate=2.5)
-    .clear_context()
-    .timed.RadialWave(9.7, test_bullet4, lib.bullet3, waves=10, interval=1.8, numBullets=40)
-    .pointer.CleanPointerCircle()
-    
-    
-    .pointer.SetPointerCircle(3, location=test_enemy_g, follow=True)
-    .set_context(target=test_enemy.pointer.pc.all)
-        .Rotate(4, center=test_enemy_g, angle=11.25, t=0)
-    .clear_context()
-    .timed.RadialWave(15, test_bullet2, lib.bullet2, waves=30, interval=0.25, numBullets=16)
+    .timed.RadialWave(FIXED_START, test_bullet2, lib.bullet2,
+        waves=ceil((FIRING_END - FIXED_START) / fixed_interval), interval=fixed_interval, numBullets=16)
     .pointer.CleanPointerCircle()
 )
 
 
-yinyang.spawn_enemy(Stage.stage1, 1.0, test_enemy, 350, (test_enemy_g,))
+yinyang.spawn_enemy(Stage.stage1, 1.0, test_enemy, 3000, (test_enemy_g,))
 
 Stage.stage1.Spawn(0, pos_setup.caller, True)
 
@@ -257,4 +225,4 @@ add_pickup_collisions()
 
 BulletAlloc.resolve()
 
-save_all(level=level, live_editor=False)
+save_all(level=level, live_editor=True)

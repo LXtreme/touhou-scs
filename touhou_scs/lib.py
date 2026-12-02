@@ -795,6 +795,11 @@ def save_all(*,
                     f" in {comp.name} - spawn order not preserved"
                 )
 
+            if len(trigger.get(obj_prop.GROUPS, [])) > 10:
+                raise RuntimeError(
+                    f"CRITICAL ERROR: Trigger in {comp.name} has more than 10 groups: {trigger}"
+                )
+
             prev_x = curr_x
             output.append(trigger)
 
